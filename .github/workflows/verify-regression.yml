@@ -1,0 +1,37 @@
+name: Verify regression
+on:
+  push:
+    branches: [verify-release-task-failure-connection]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - run: docker pull apache/airflow:1.10.15-python3.7
+      - name: Reproduce on upstream
+        run: |
+          git restore --source=078a151cace222499da14c4bad5d5eabf377aa11 -- airflow_prometheus_exporter/prometheus_exporter.py
+          if docker run --rm --entrypoint python -e PYTHONPATH=/work -v "$PWD:/work:ro" -w /work apache/airflow:1.10.15-python3.7 -m unittest discover -s tests -v > /tmp/before.log 2>&1; then exit 1; fi
+          tail -60 /tmp/before.log
+          grep -F -- 'AssertionError: 1 != 0' /tmp/before.log
+          git restore --source=HEAD -- airflow_prometheus_exporter/prometheus_exporter.py
+      - name: Test the fix
+        run: |
+          docker run --rm --entrypoint python -e PYTHONPATH=/work -v "$PWD:/work:ro" -w /work apache/airflow:1.10.15-python3.7 -m unittest discover -s tests -v
+      - name: Run project tests
+        run: |
+          docker run -d --name airflow-prometheus-exporter -p 127.0.0.1:8080:8080 \
+            --entrypoint bash -e PYTHONPATH=/work -e AIRFLOW__CORE__LOAD_EXAMPLES=False \
+            -v "$PWD:/work:ro" apache/airflow:1.10.15-python3.7 \
+            -c 'mkdir -p "$AIRFLOW_HOME/plugins"; cp /work/airflow_prometheus_exporter/prometheus_exporter.py "$AIRFLOW_HOME/plugins/"; airflow initdb && exec airflow webserver'
+          # Keep the repository's /health and /admin/metrics/ checks, replacing only image setup.
+          sed -n '/^BASE_URL=/,$p' runtests > /tmp/smoke
+          sed -i '/^docker stop/i curl -fsS http://localhost:8080/admin/metrics/ | grep -F airflow_task_scheduler_delay || exit 1' /tmp/smoke
+          bash /tmp/smoke || { docker logs --tail 60 airflow-prometheus-exporter; exit 1; }
+
