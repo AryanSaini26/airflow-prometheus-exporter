@@ -24,8 +24,15 @@ jobs:
           grep -F "FAIL: test_latest_start_per_queue" /tmp/before
           git restore --source=HEAD -- airflow_prometheus_exporter/prometheus_exporter.py
           run_test
-      - name: Repository smoke test
+      - name: Run repository smoke checks on the official Airflow image
         if: always()
         run: |
           git restore --source=HEAD -- airflow_prometheus_exporter/prometheus_exporter.py
-          bash runtests
+          docker run -d --name airflow-prometheus-exporter -p 127.0.0.1:8080:8080 \
+            --entrypoint bash -e PYTHONPATH=/work -e AIRFLOW__CORE__LOAD_EXAMPLES=False \
+            -v "$PWD:/work:ro" apache/airflow:1.10.15-python3.7 \
+            -c 'mkdir -p "$AIRFLOW_HOME/plugins"; cp /work/airflow_prometheus_exporter/prometheus_exporter.py "$AIRFLOW_HOME/plugins/"; airflow initdb && exec airflow webserver'
+          # Keep the repository's /health and /admin/metrics/ checks, replacing only image setup.
+          sed -n '/^BASE_URL=/,$p' runtests > /tmp/smoke
+          sed -i '/^docker stop/i curl -fsS http://localhost:8080/admin/metrics/ | grep -F airflow_task_scheduler_delay || exit 1' /tmp/smoke
+          bash /tmp/smoke || { docker logs --tail 60 airflow-prometheus-exporter; exit 1; }

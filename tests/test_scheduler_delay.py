@@ -20,7 +20,7 @@ class SchedulerDelayTest(TestCase):
             queued = start - timedelta(seconds=wait) if wait is not None else None
             engine.execute(table.insert().values(
                 dag_id=dag, task_id=task, queue=queue, execution_date=now,
-                start_date=start, queued_dttm=queued,
+                start_date=start, queued_dttm=queued, pool="default_pool",
             ))
 
         add("old", "a", now - timedelta(minutes=1), 90)
