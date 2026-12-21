@@ -33,6 +33,7 @@ class SchedulerDelayTest(TestCase):
         with patch.object(exporter, "Session", sessionmaker(bind=engine)()):
             rows = exporter.get_task_scheduler_delay()
 
+        self.assertEqual(len(rows), 2)
         self.assertCountEqual(
             [(row.queue, (row.start_date - row.queued_dttm).total_seconds())
              for row in rows],
